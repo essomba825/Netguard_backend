@@ -1,0 +1,22 @@
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from .views import (
+    NotificationHistoryViewSet, SendBroadcastView,
+    GatewayRegisterView, GatewayInboundView,
+    GatewayPendingOutboundView, GatewayOutboundStatusView
+)
+
+router = DefaultRouter()
+router.register('history', NotificationHistoryViewSet, basename='notification-history')
+
+urlpatterns = [
+    path('send/', SendBroadcastView.as_view(), name='send-broadcast'),
+
+    # Gateway API endpoints (Android SMS Gateway Bridge)
+    path('gateway/register/', GatewayRegisterView.as_view(), name='gateway-register'),
+    path('gateway/inbound/', GatewayInboundView.as_view(), name='gateway-inbound'),
+    path('gateway/outbound/pending/', GatewayPendingOutboundView.as_view(), name='gateway-outbound-pending'),
+    path('gateway/outbound/<uuid:pk>/status/', GatewayOutboundStatusView.as_view(), name='gateway-outbound-status'),
+
+    path('', include(router.urls)),
+]
