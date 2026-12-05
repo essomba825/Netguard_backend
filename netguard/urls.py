@@ -9,6 +9,10 @@ from apps.accounts.views import RegisterCustomerView
 from apps.customers.views import ClientStatusView
 from apps.telemetry.views import TelemetryHeartbeatView
 
+admin.site.site_header = "NetGuard — Administration"
+admin.site.site_title = "NetGuard Admin"
+admin.site.index_title = "Tableau de bord d'administration"
+
 urlpatterns = [
     path('admin/', admin.site.urls),
 
@@ -35,13 +39,15 @@ URL Mapping Reference:
 ---------------------
 Android Client App calls:
 - POST /api/v1/clients/register/        -> RegisterCustomerView
+- POST /api/v1/auth/login/              -> Staff login and Django JWT
 - POST /api/v1/auth/google/             -> Firebase Google token exchange for Django JWT
+- POST /api/v1/communications/gateway/register/ -> Staff-authenticated gateway provisioning
 - POST /api/v1/telemetry/heartbeat/     -> TelemetryHeartbeatView
 - GET  /api/v1/clients/{code}/status/   -> ClientStatusView
 
 NOC Dashboard calls:
 - GET  /api/v1/monitoring/overview/     -> MonitoringOverviewView
-- GET  /api/v1/events/stream/           -> EventStreamView (SSE)
+- GET  /api/v1/monitoring/events/stream/ -> EventStreamView (SSE)
 - GET/POST/PATCH /api/v1/incidents/     -> IncidentViewSet
 - GET/PATCH /api/v1/technicians/        -> TechnicianViewSet
 

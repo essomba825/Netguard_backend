@@ -1,7 +1,7 @@
 from rest_framework import viewsets, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.permissions import IsAuthenticated, IsAdminUser, AllowAny
 from django.utils import timezone
 import hashlib
 import time
@@ -9,11 +9,14 @@ import time
 from apps.incidents.models import Incident, CustomerReport
 from apps.incidents.correlation import correlate_report
 from apps.customers.models import Customer
-from .models import NotificationLog, GatewayDevice, InboundSMSLog, DeliveryStatus
+from .models import (
+    NotificationLog, GatewayDevice, InboundSMSLog, GatewaySentSMSLog,
+    DeliveryStatus,
+)
 from .serializers import (
     NotificationLogSerializer, SendBroadcastSerializer,
     GatewayDeviceSerializer, GatewayRegisterSerializer,
-    InboundSMSSerializer, OutboundSMSPendingSerializer,
+    InboundSMSSerializer, GatewaySentSMSSerializer, OutboundSMSPendingSerializer,
     OutboundStatusUpdateSerializer
 )
 from .adapters import CommunicationGateway
@@ -130,10 +133,10 @@ class GatewayRegisterView(APIView):
     """
     POST /api/v1/communications/gateway/register/
 
-    Registers a new Android SMS Gateway device and issues a permanent API token.
+    Registers an Android gateway for an authenticated staff user. Re-registering
+    the same installation rotates its gateway token instead of creating duplicates.
     """
-    permission_classes = [AllowAny]
-    authentication_classes = []  # Gateway uses its own token auth via get_authenticated_gateway()
+    permission_classes = [IsAdminUser]
 
     def post(self, request):
         serializer = GatewayRegisterSerializer(data=request.data)
@@ -143,13 +146,26 @@ class GatewayRegisterView(APIView):
         data = serializer.validated_data
         token = GatewayDevice.generate_token()
 
-        device = GatewayDevice.objects.create(
-            name=data['name'],
-            phone_number=data.get('phone_number', ''),
-            api_token=token,
-            is_active=True,
-            last_seen_at=timezone.now()
+        device, created = GatewayDevice.objects.get_or_create(
+            registration_id=data['registration_id'],
+            defaults={
+                'name': data['name'],
+                'phone_number': data.get('phone_number', ''),
+                'api_token': token,
+                'is_active': True,
+                'last_seen_at': timezone.now(),
+            },
         )
+        if not created:
+            token = GatewayDevice.generate_token()
+            device.name = data['name']
+            device.phone_number = data.get('phone_number', '')
+            device.api_token = token
+            device.is_active = True
+            device.last_seen_at = timezone.now()
+            device.save(update_fields=[
+                'name', 'phone_number', 'api_token', 'is_active', 'last_seen_at', 'updated_at',
+            ])
 
         return Response({
             'status': 'registered',
@@ -157,7 +173,7 @@ class GatewayRegisterView(APIView):
             'name': device.name,
             'api_token': token,
             'message': 'Gateway device registered successfully. Save the api_token.'
-        }, status=status.HTTP_201_CREATED)
+        }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
 class GatewayInboundView(APIView):
@@ -233,6 +249,52 @@ class GatewayInboundView(APIView):
             'linked_incident_number': incident.incident_number if incident else None,
             'message': 'Inbound SMS received and linked to incident engine.'
         }, status=status.HTTP_201_CREATED)
+
+
+class GatewaySentSMSView(APIView):
+    """
+    POST /api/v1/communications/gateway/outbound/sent/
+
+    Records a NetGuard SMS after Android confirms that it was sent.
+    """
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request):
+        gateway_device = get_authenticated_gateway(request)
+        if not gateway_device:
+            return Response(
+                {'error': 'Invalid or missing Gateway Token'},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        serializer = GatewaySentSMSSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        data = serializer.validated_data
+        log, created = GatewaySentSMSLog.objects.get_or_create(
+            gateway_device=gateway_device,
+            source_message_id=data['message_id'],
+            defaults={
+                'recipient_phone': data['recipient_phone'].strip(),
+                'message_body': data['message_body'],
+                'sent_at': timezone.now(),
+            },
+        )
+        if not created and (
+            log.recipient_phone != data['recipient_phone'].strip()
+            or log.message_body != data['message_body']
+        ):
+            return Response(
+                {'error': 'This message ID was already synchronized with different content.'},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        return Response(
+            {'status': 'synced', 'message_id': data['message_id']},
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
 
 
 class GatewayPendingOutboundView(APIView):

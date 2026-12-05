@@ -30,6 +30,7 @@ class GatewayDevice(models.Model):
     Authenticated via bearer token.
     """
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    registration_id = models.UUIDField(unique=True, null=True, blank=True)
     name = models.CharField(max_length=150, help_text=_('Human-readable device name, e.g. Gateway Pixel 6'))
     phone_number = models.CharField(max_length=30, blank=True, help_text=_('SIM phone number in device'))
     api_token = models.CharField(max_length=128, unique=True, db_index=True)
@@ -88,6 +89,33 @@ class InboundSMSLog(models.Model):
 
     def __str__(self):
         return f"Inbound SMS from {self.sender_phone} via {self.gateway_device or 'Unknown'}"
+
+
+class GatewaySentSMSLog(models.Model):
+    """SMS sent by the Android gateway and synchronized to Django."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    gateway_device = models.ForeignKey(
+        GatewayDevice,
+        on_delete=models.CASCADE,
+        related_name='sent_messages',
+    )
+    source_message_id = models.CharField(max_length=100)
+    recipient_phone = models.CharField(max_length=30)
+    message_body = models.TextField()
+    sent_at = models.DateTimeField(default=timezone.now)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-sent_at']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['gateway_device', 'source_message_id'],
+                name='unique_gateway_sent_sms_source',
+            ),
+        ]
+
+    def __str__(self):
+        return f"Gateway SMS to {self.recipient_phone} at {self.sent_at:%Y-%m-%d %H:%M}"
 
 
 class NotificationLog(models.Model):

@@ -30,6 +30,7 @@ def correlate_report(report):
     """
     from apps.incidents.models import Incident, TimelineEvent, IncidentStage, CustomerReport
     from apps.customers.models import Customer
+    from apps.incidents.services import sync_affected_customers
 
     # --- Step 1: Check if the report is already linked to an incident ---
     if report.incident:
@@ -73,6 +74,7 @@ def correlate_report(report):
                 ),
                 author='Moteur de Corrélation'
             )
+            sync_affected_customers(open_incident)
             return open_incident
 
     # --- Step 3: Count recent reports from nearby customers (same POP node) ---
@@ -96,6 +98,7 @@ def correlate_report(report):
             report.incident = incident
             report.status = 'LINKED'
             report.save(update_fields=['incident', 'status'])
+            sync_affected_customers(incident)
             logger.info(
                 f"Collective incident {incident.incident_number} created "
                 f"for POP {pop_node.code} with {report_count} reports."
@@ -107,6 +110,7 @@ def correlate_report(report):
     report.incident = incident
     report.status = 'LINKED'
     report.save(update_fields=['incident', 'status'])
+    sync_affected_customers(incident)
     return incident
 
 

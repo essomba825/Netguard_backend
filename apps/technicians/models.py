@@ -34,6 +34,8 @@ class TechnicianProfile(models.Model):
 
     current_latitude = models.FloatField(default=0.0)
     current_longitude = models.FloatField(default=0.0)
+    location_accuracy = models.FloatField(null=True, blank=True)
+    location_updated_at = models.DateTimeField(null=True, blank=True)
 
     completed_interventions_count = models.IntegerField(default=0)
 

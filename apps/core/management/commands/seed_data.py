@@ -7,7 +7,7 @@ from django.utils import timezone
 from apps.accounts.models import UserRole
 from apps.customers.models import Customer, POPNode, CustomerProfile
 from apps.incidents.models import Incident, IncidentStage, IncidentSeverity, IncidentCategory, TimelineEvent
-from apps.technicians.models import TechnicianProfile, TechnicianStatus
+from apps.technicians.models import Assignment, TechnicianProfile, TechnicianStatus
 import uuid
 
 User = get_user_model()
@@ -263,6 +263,32 @@ class Command(BaseCommand):
                 'detected_at': timezone.now() - timezone.timedelta(hours=2)
             }
         )
+
+        # Keep the incident and the technician work order consistent: an
+        # incident marked as assigned must always have an active Assignment.
+        assignment = Assignment.objects.filter(
+            incident=incident,
+            technician=tech_profile_2,
+        ).exclude(status=Assignment.AssignmentStatus.CANCELLED).first()
+        if not assignment:
+            assignment = Assignment.objects.create(
+                incident=incident,
+                technician=tech_profile_2,
+                status=Assignment.AssignmentStatus.ACCEPTED,
+                dispatch_notes='Affectation initiale NOC — intervention fibre sur le Boulevard du 20 Mai.',
+                accepted_at=timezone.now() - timezone.timedelta(hours=1.5),
+            )
+
+        if assignment.status in [
+            Assignment.AssignmentStatus.ACCEPTED,
+            Assignment.AssignmentStatus.EN_ROUTE,
+            Assignment.AssignmentStatus.ON_SITE,
+            Assignment.AssignmentStatus.IN_PROGRESS,
+        ]:
+            tech_profile_2.status = TechnicianStatus.ASSIGNED
+            tech_profile_2.active_incident = incident
+            tech_profile_2.active_incident_number = incident.incident_number
+            tech_profile_2.save(update_fields=['status', 'active_incident', 'active_incident_number', 'updated_at'])
 
         # Add timeline events
         TimelineEvent.objects.get_or_create(

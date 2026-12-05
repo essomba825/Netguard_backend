@@ -168,7 +168,7 @@ class LoginView(APIView):
     """
     POST /api/v1/auth/login/
 
-    Standard email + password login for the Admin NOC and Technician web apps.
+    Email + password login for staff web apps and Android gateway provisioning.
     Returns JWT access + refresh tokens and user profile.
     """
     permission_classes = [AllowAny]

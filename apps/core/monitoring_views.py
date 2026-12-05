@@ -2,6 +2,7 @@
 NetGuard — Monitoring Views
 Serves aggregated dashboard metrics and real-time Server-Sent Events (SSE) stream.
 """
+from django.views import View
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
@@ -50,6 +51,19 @@ class MonitoringOverviewView(APIView):
             status__in=['ACCEPTED', 'EN_ROUTE', 'ON_SITE', 'IN_PROGRESS']
         ).count()
 
+        resolved_incidents = Incident.objects.filter(
+            resolved_at__isnull=False, detected_at__isnull=False
+        )
+        mttr_minutes = [
+            (inc.resolved_at - inc.detected_at).total_seconds() / 60
+            for inc in resolved_incidents
+        ]
+        average_mttr = round(sum(mttr_minutes) / len(mttr_minutes)) if mttr_minutes else 0
+        # Snapshot availability derived from real customer telemetry statuses.
+        network_sla = round(
+            (status_dict['healthy'] / total_subscribers) * 100, 2
+        ) if total_subscribers else 0
+
         # Build metrics dictionary matching NetworkMetrics type in frontend
         metrics = {
             'totalSubscribers': total_subscribers,
@@ -60,21 +74,23 @@ class MonitoringOverviewView(APIView):
             'activeIncidentsCount': active_incidents,
             'availableTechniciansCount': available_techs,
             'ongoingInterventionsCount': ongoing_interventions,
-            'averageMttrMinutes': 48,  # dynamic default SLA KPI
-            'networkSlaPercent': 99.12 if status_dict['confirmed_incident'] == 0 else 97.45
+            'averageMttrMinutes': average_mttr,
+            'networkSlaPercent': network_sla
         }
 
         return Response(metrics)
 
 
-class EventStreamView(APIView):
+class EventStreamView(View):
     """
-    GET /api/v1/events/stream/
+    GET /api/v1/monitoring/events/stream/
 
     Provides a Server-Sent Events (SSE) text stream for real-time dashboard updates
     without manual client refreshes.
+
+    Uses a plain Django View (not DRF APIView): DRF content negotiation rejects
+    `Accept: text/event-stream` with 406 because no renderer supports it.
     """
-    permission_classes = [AllowAny]  # Event streams usually run unauthenticated or authenticated via query token
 
     def get(self, request):
         def event_generator():

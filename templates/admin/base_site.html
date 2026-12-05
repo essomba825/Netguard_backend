@@ -1,0 +1,113 @@
+{% extends "admin/base.html" %}
+{% load static %}
+
+{% block title %}{{ title }} | NetGuard Administration{% endblock %}
+
+{% block extrastyle %}
+{{ block.super }}
+<style>
+  :root {
+    --primary: #0f172a;
+    --secondary: #1e293b;
+    --accent: #0284c7;
+    --body-bg: #f8fafc;
+    --body-fg: #0f172a;
+    --body-quiet-color: #64748b;
+    --hairline-color: #e2e8f0;
+    --border-color: #e2e8f0;
+    --darkened-bg: #f1f5f9;
+    --selected-bg: #e0f2fe;
+    --button-bg: #0f172a;
+    --button-hover-bg: #1e293b;
+    --default-button-bg: #0284c7;
+    --default-button-hover-bg: #0369a1;
+    --header-bg: #ffffff;
+    --header-color: #0f172a;
+    --header-link-color: #334155;
+    --breadcrumbs-bg: #f8fafc;
+    --breadcrumbs-fg: #64748b;
+    --breadcrumbs-link-fg: #0284c7;
+  }
+
+  body {
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: #f8fafc;
+  }
+
+  #header {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 14px 28px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+
+  #header a:link, #header a:visited {
+    color: #334155 !important;
+  }
+
+  #branding h1, #branding h1 a:link, #branding h1 a:visited {
+    color: #0f172a !important;
+    font-weight: 700;
+    font-size: 1.1rem;
+    letter-spacing: -0.01em;
+  }
+
+  div.breadcrumbs {
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 12px 28px;
+    font-size: 0.85rem;
+  }
+
+  #content {
+    padding: 28px;
+  }
+
+  .module {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    overflow: hidden;
+    margin-bottom: 22px;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  }
+
+  .module caption, .module h2 {
+    background: #f8fafc !important;
+    color: #0f172a !important;
+    font-weight: 600;
+    font-size: 0.85rem;
+    padding: 12px 16px;
+    border-bottom: 1px solid #e2e8f0;
+  }
+
+  .module caption a:link, .module caption a:visited {
+    color: #0f172a !important;
+  }
+
+  .button, input[type=submit], input[type=button], .submit-row input, a.button {
+    border-radius: 10px;
+    padding: 10px 16px;
+    font-weight: 600;
+  }
+
+  #changelist-filter {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 8px 0;
+  }
+
+  #changelist-filter h2 {
+    background: transparent !important;
+    border-bottom: 1px solid #f1f5f9;
+  }
+</style>
+{% endblock %}
+
+{% block branding %}
+<div id="site-name">
+  <a href="{% url 'admin:index' %}">NetGuard · Administration</a>
+</div>
+{% endblock %}

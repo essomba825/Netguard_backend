@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import GatewayDevice, InboundSMSLog, NotificationLog
+from .models import GatewayDevice, InboundSMSLog, GatewaySentSMSLog, NotificationLog
 
 @admin.register(GatewayDevice)
 class GatewayDeviceAdmin(admin.ModelAdmin):
@@ -15,6 +15,16 @@ class InboundSMSLogAdmin(admin.ModelAdmin):
     search_fields = ('sender_phone', 'message_body')
     raw_id_fields = ('gateway_device', 'linked_report')
     ordering = ('-received_at',)
+
+
+@admin.register(GatewaySentSMSLog)
+class GatewaySentSMSLogAdmin(admin.ModelAdmin):
+    list_display = ('recipient_phone', 'gateway_device', 'sent_at', 'source_message_id')
+    list_filter = ('sent_at', 'gateway_device')
+    search_fields = ('recipient_phone', 'message_body', 'source_message_id')
+    raw_id_fields = ('gateway_device',)
+    ordering = ('-sent_at',)
+
 
 @admin.register(NotificationLog)
 class NotificationLogAdmin(admin.ModelAdmin):
