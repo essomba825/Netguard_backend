@@ -50,6 +50,11 @@ class GatewaySentSMSSerializer(serializers.Serializer):
     message_id = serializers.CharField(max_length=100)
     recipient_phone = serializers.CharField(max_length=30)
     message_body = serializers.CharField()
+    carrier_status = serializers.ChoiceField(
+        choices=('sent', 'failed'),
+        required=False,
+        default='sent',
+    )
 
     def validate_message_body(self, value):
         lines = [line.strip() for line in value.lstrip().splitlines() if line.strip()]
@@ -78,6 +83,18 @@ class GatewaySentSMSSerializer(serializers.Serializer):
                 "Only recognized NetGuard client reports can be synchronized."
             )
         return value
+
+
+class GatewaySentSMSLogSerializer(serializers.ModelSerializer):
+    message_id = serializers.CharField(source='source_message_id', read_only=True)
+    gateway_device_name = serializers.CharField(source='gateway_device.name', read_only=True)
+
+    class Meta:
+        model = GatewaySentSMSLog
+        fields = [
+            'message_id', 'gateway_device_name', 'recipient_phone',
+            'message_body', 'carrier_status', 'sent_at',
+        ]
 
 
 class OutboundSMSPendingSerializer(serializers.ModelSerializer):

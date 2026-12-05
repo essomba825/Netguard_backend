@@ -2,7 +2,7 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
     NotificationHistoryViewSet, SendBroadcastView,
-    GatewayRegisterView, GatewayInboundView, GatewaySentSMSView,
+    GatewayRegisterView, GatewayInboundView, GatewaySentSMSView, GatewaySentSMSLogListView,
     GatewayPendingOutboundView, GatewayOutboundStatusView
 )
 
@@ -16,6 +16,7 @@ urlpatterns = [
     path('gateway/register/', GatewayRegisterView.as_view(), name='gateway-register'),
     path('gateway/inbound/', GatewayInboundView.as_view(), name='gateway-inbound'),
     path('gateway/outbound/sent/', GatewaySentSMSView.as_view(), name='gateway-outbound-sent'),
+    path('gateway/logs/', GatewaySentSMSLogListView.as_view(), name='gateway-sms-logs'),
     path('gateway/outbound/pending/', GatewayPendingOutboundView.as_view(), name='gateway-outbound-pending'),
     path('gateway/outbound/<uuid:pk>/status/', GatewayOutboundStatusView.as_view(), name='gateway-outbound-status'),
 

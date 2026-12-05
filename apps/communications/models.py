@@ -92,7 +92,7 @@ class InboundSMSLog(models.Model):
 
 
 class GatewaySentSMSLog(models.Model):
-    """SMS sent by the Android gateway and synchronized to Django."""
+    """NetGuard SMS synchronized to Django, with carrier delivery tracked separately."""
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     gateway_device = models.ForeignKey(
         GatewayDevice,
@@ -102,6 +102,11 @@ class GatewaySentSMSLog(models.Model):
     source_message_id = models.CharField(max_length=100)
     recipient_phone = models.CharField(max_length=30)
     message_body = models.TextField()
+    carrier_status = models.CharField(
+        max_length=8,
+        choices=[('sent', 'Sent'), ('failed', 'Failed')],
+        default='sent',
+    )
     sent_at = models.DateTimeField(default=timezone.now)
     created_at = models.DateTimeField(auto_now_add=True)
 

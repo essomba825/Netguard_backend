@@ -32,6 +32,30 @@ class GatewaySentSMSViewTests(TestCase):
         self.assertEqual(duplicate.status_code, 200)
         self.assertEqual(GatewaySentSMSLog.objects.count(), 1)
 
+    def test_carrier_failed_message_is_still_synchronized(self):
+        payload = {
+            **self.payload,
+            'carrier_status': 'failed',
+        }
+
+        response = self.client.post(self.url, payload, format='json', **self.headers)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['carrier_status'], 'failed')
+        self.assertEqual(GatewaySentSMSLog.objects.get().carrier_status, 'failed')
+
+    def test_retry_updates_carrier_status_without_duplicate_log(self):
+        failed_payload = {**self.payload, 'carrier_status': 'failed'}
+        sent_payload = {**self.payload, 'carrier_status': 'sent'}
+
+        first = self.client.post(self.url, failed_payload, format='json', **self.headers)
+        retry = self.client.post(self.url, sent_payload, format='json', **self.headers)
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(GatewaySentSMSLog.objects.count(), 1)
+        self.assertEqual(GatewaySentSMSLog.objects.get().carrier_status, 'sent')
+
     def test_non_netguard_sms_is_rejected(self):
         payload = {
             **self.payload,
@@ -205,3 +229,56 @@ class GatewaySentSMSViewTests(TestCase):
 
         self.assertIn(str(self.gateway.pk), output.getvalue())
         self.assertNotIn(self.gateway.api_token, output.getvalue())
+
+
+class GatewaySentSMSLogListViewTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.gateway = GatewayDevice.objects.create(
+            name='Test gateway',
+            api_token='gateway-test-token-for-list',
+        )
+        self.operator = User.objects.create_user(
+            email='operator-list@test.local',
+            password='test-password',
+            full_name='Test operator',
+            role=UserRole.OPERATOR,
+            is_staff=True,
+        )
+        self.url = '/api/v1/communications/gateway/logs/'
+        self.log = GatewaySentSMSLog.objects.create(
+            gateway_device=self.gateway,
+            source_message_id='android-message-logged',
+            recipient_phone='+237600000002',
+            message_body='[NETGUARD INGENIERIE]\nCode Client: NG-002',
+            carrier_status='failed',
+        )
+
+    def test_staff_can_view_outbound_gateway_sms_logs(self):
+        self.client.force_authenticate(user=self.operator)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['message_id'], self.log.source_message_id)
+        self.assertEqual(response.data[0]['gateway_device_name'], self.gateway.name)
+        self.assertEqual(response.data[0]['carrier_status'], 'failed')
+
+    def test_unauthenticated_user_cannot_view_gateway_sms_logs(self):
+        response = self.client.get(self.url)
+
+        self.assertIn(response.status_code, (401, 403))
+
+    def test_non_staff_user_cannot_view_gateway_sms_logs(self):
+        technician = User.objects.create_user(
+            email='technician-list@test.local',
+            password='test-password',
+            full_name='Test technician',
+            role=UserRole.TECHNICIAN,
+        )
+        self.client.force_authenticate(user=technician)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 403)

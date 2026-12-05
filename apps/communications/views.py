@@ -16,7 +16,8 @@ from .models import (
 from .serializers import (
     NotificationLogSerializer, SendBroadcastSerializer,
     GatewayDeviceSerializer, GatewayRegisterSerializer,
-    InboundSMSSerializer, GatewaySentSMSSerializer, OutboundSMSPendingSerializer,
+    InboundSMSSerializer, GatewaySentSMSSerializer, GatewaySentSMSLogSerializer,
+    OutboundSMSPendingSerializer,
     OutboundStatusUpdateSerializer
 )
 from .adapters import CommunicationGateway
@@ -279,6 +280,7 @@ class GatewaySentSMSView(APIView):
             defaults={
                 'recipient_phone': data['recipient_phone'].strip(),
                 'message_body': data['message_body'],
+                'carrier_status': data['carrier_status'],
                 'sent_at': timezone.now(),
             },
         )
@@ -290,11 +292,27 @@ class GatewaySentSMSView(APIView):
                 {'error': 'This message ID was already synchronized with different content.'},
                 status=status.HTTP_409_CONFLICT,
             )
+        elif log.carrier_status != data['carrier_status']:
+            log.carrier_status = data['carrier_status']
+            log.save(update_fields=['carrier_status'])
 
         return Response(
-            {'status': 'synced', 'message_id': data['message_id']},
+            {
+                'status': 'synced',
+                'message_id': data['message_id'],
+                'carrier_status': log.carrier_status,
+            },
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
+
+class GatewaySentSMSLogListView(APIView):
+    """GET /api/v1/communications/gateway/logs/ — recent outbound gateway SMS."""
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        logs = GatewaySentSMSLog.objects.select_related('gateway_device').order_by('-sent_at')[:100]
+        return Response(GatewaySentSMSLogSerializer(logs, many=True).data)
 
 
 class GatewayPendingOutboundView(APIView):

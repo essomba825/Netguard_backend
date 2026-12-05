@@ -19,8 +19,8 @@ class InboundSMSLogAdmin(admin.ModelAdmin):
 
 @admin.register(GatewaySentSMSLog)
 class GatewaySentSMSLogAdmin(admin.ModelAdmin):
-    list_display = ('recipient_phone', 'gateway_device', 'sent_at', 'source_message_id')
-    list_filter = ('sent_at', 'gateway_device')
+    list_display = ('recipient_phone', 'gateway_device', 'carrier_status', 'sent_at', 'source_message_id')
+    list_filter = ('carrier_status', 'sent_at', 'gateway_device')
     search_fields = ('recipient_phone', 'message_body', 'source_message_id')
     raw_id_fields = ('gateway_device',)
     ordering = ('-sent_at',)
