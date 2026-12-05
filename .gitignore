@@ -4,7 +4,6 @@
 !.env.example
 
 # Local database and runtime output
-db.sqlite3
 *.log
 staticfiles/
 scratch/
@@ -12,7 +11,6 @@ scratch/
 # Python
 __pycache__/
 *.py[cod]
-*.sqlite3
 .venv/
 venv/
 env/
