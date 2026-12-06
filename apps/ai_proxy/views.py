@@ -21,8 +21,8 @@ def get_gemini_model():
         return None
     try:
         genai.configure(api_key=key)
-        # Using standard gemini-1.5-flash as default stable endpoint
-        return genai.GenerativeModel('gemini-1.5-flash')
+        # Use Google's moving flash alias so the proxy follows current API availability.
+        return genai.GenerativeModel('gemini-flash-latest')
     except Exception as e:
         logger.error(f"Failed to configure Gemini client: {e}")
         return None
