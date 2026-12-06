@@ -251,6 +251,76 @@ class IncidentViewSet(viewsets.ModelViewSet):
             'assignment_status': active_assignment.status if active_assignment else None,
         })
 
+    @action(detail=False, methods=['get'], url_path='push-public-key')
+    def push_public_key(self, request):
+        from django.conf import settings
+        return Response({
+            'publicKey': getattr(settings, 'WEB_PUSH_VAPID_PUBLIC_KEY', ''),
+        })
+
+    @action(detail=False, methods=['post'], url_path='push-subscribe')
+    def push_subscribe(self, request):
+        from .models import PushSubscription
+
+        subscription = request.data.get('subscription') or {}
+        keys = subscription.get('keys') or {}
+        endpoint = str(subscription.get('endpoint') or '').strip()
+        p256dh = str(keys.get('p256dh') or '').strip()
+        auth = str(keys.get('auth') or '').strip()
+        if not endpoint or not p256dh or not auth:
+            return Response({'error': 'subscription endpoint and keys are required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        obj, created = PushSubscription.objects.update_or_create(
+            endpoint=endpoint,
+            defaults={
+                'user': request.user,
+                'p256dh': p256dh,
+                'auth': auth,
+            },
+        )
+        return Response({'status': 'subscribed', 'created': created, 'id': str(obj.id)})
+
+    @action(detail=False, methods=['post'], url_path='push-unsubscribe')
+    def push_unsubscribe(self, request):
+        from .models import PushSubscription
+
+        endpoint = str(request.data.get('endpoint') or '').strip()
+        deleted, _ = PushSubscription.objects.filter(user=request.user, endpoint=endpoint).delete()
+        return Response({'status': 'unsubscribed', 'deleted': bool(deleted)})
+
+    @action(detail=True, methods=['get', 'post'], url_path='followups')
+    def followups(self, request, pk=None):
+        from .models import IncidentFollowUp
+
+        incident = self.get_object()
+        if request.method == 'GET':
+            rows = incident.followups.select_related('created_by').order_by('-created_at')
+            return Response([
+                {
+                    'id': str(row.id),
+                    'channel': row.channel,
+                    'rawUpdate': row.raw_update,
+                    'question': row.question,
+                    'answer': row.answer,
+                    'aiSummary': row.ai_summary,
+                    'aiConfidenceScore': row.ai_confidence_score,
+                    'createdAt': row.created_at.isoformat(),
+                }
+                for row in rows
+            ])
+
+        row = IncidentFollowUp.objects.create(
+            incident=incident,
+            channel=str(request.data.get('channel') or 'OTHER').upper(),
+            raw_update=str(request.data.get('rawUpdate') or '').strip(),
+            question=str(request.data.get('question') or '').strip(),
+            answer=str(request.data.get('answer') or '').strip(),
+            ai_summary=str(request.data.get('aiSummary') or '').strip(),
+            ai_confidence_score=float(request.data.get('aiConfidenceScore') or 0),
+            created_by=request.user,
+        )
+        return Response({'status': 'ok', 'id': str(row.id)}, status=status.HTTP_201_CREATED)
+
     @action(detail=False, methods=['post'], url_path='correlate')
     def correlate(self, request):
         """

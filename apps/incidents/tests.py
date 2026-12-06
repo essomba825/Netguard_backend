@@ -1,0 +1,110 @@
+from unittest.mock import patch
+
+from django.test import TestCase
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from apps.accounts.models import User, UserRole
+from apps.customers.models import Customer, POPNode
+from apps.incidents.models import CustomerReport, Incident, IncidentStage
+
+
+class IncidentCorrelationAndAssistantTests(TestCase):
+    def setUp(self):
+        self.pop = POPNode.objects.create(
+            name='Test POP',
+            code='POP-TEST',
+            latitude=3.87,
+            longitude=11.52,
+        )
+        self.customer = Customer.objects.create(
+            account_number='CLI-ONE',
+            full_name='Subscriber One',
+            phone_number='688000001',
+            address='Yaounde',
+            cpe_serial_number='CPE-ONE',
+            pop_node=self.pop,
+            latitude=3.87,
+            longitude=11.52,
+        )
+        self.admin = User.objects.create_superuser(
+            email='admin-test@netguard.local',
+            password='test-password',
+            full_name='Test Admin',
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(self.admin)
+
+    def report(self, suffix, lat, lon):
+        return CustomerReport.objects.create(
+            idempotency_key=f'sim-{suffix}',
+            customer=self.customer,
+            client_code=f'CLI-{suffix}',
+            is_online=False,
+            fault_type='NO_SIGNAL',
+            latitude=lat,
+            longitude=lon,
+            reported_at=timezone.now(),
+        )
+
+    @patch('apps.incidents.push_notifications.send_admin_push', return_value=1)
+    def test_two_nearby_reports_create_collective_incident(self, mock_push):
+        first = self.report('ONE', 3.8700, 11.5200)
+        incident = None
+        from apps.incidents.correlation import correlate_report
+        incident = correlate_report(first)
+
+        second_customer = Customer.objects.create(
+            account_number='CLI-TWO',
+            full_name='Subscriber Two',
+            phone_number='688000002',
+            address='Nearby',
+            cpe_serial_number='CPE-TWO',
+            pop_node=self.pop,
+            latitude=3.8800,
+            longitude=11.5300,
+        )
+        second = CustomerReport.objects.create(
+            idempotency_key='sim-TWO',
+            customer=second_customer,
+            client_code='CLI-TWO',
+            is_online=False,
+            fault_type='NO_SIGNAL',
+            latitude=3.8800,
+            longitude=11.5300,
+            reported_at=timezone.now(),
+        )
+        incident = correlate_report(second)
+
+        incident.refresh_from_db()
+        self.assertTrue(incident.is_grouped_master)
+        self.assertGreaterEqual(incident.affected_customers_count, 2)
+        mock_push.assert_called_once()
+
+    def test_push_subscription_requires_authentication(self):
+        response = APIClient().post(
+            '/api/v1/incidents/push-subscribe/',
+            {'subscription': {'endpoint': 'https://push.test', 'keys': {'p256dh': 'key', 'auth': 'auth'}}},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_followup_endpoint_records_admin_confirmation(self):
+        incident = Incident.objects.create(
+            incident_number='INC-SIM-0001',
+            title='Simulation',
+            stage=IncidentStage.IN_PROGRESS,
+        )
+        response = self.client.post(
+            f'/api/v1/incidents/{incident.id}/followups/',
+            {
+                'channel': 'WHATSAPP',
+                'rawUpdate': 'Technicien sur site',
+                'question': 'Avez-vous reçu une mise à jour?',
+                'answer': 'Oui',
+                'aiSummary': 'Intervention confirmée',
+                'aiConfidenceScore': 0.8,
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, 201)

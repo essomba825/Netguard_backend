@@ -4,7 +4,7 @@ Centralizes Gemini AI calls and handles fallback logic if API key is missing.
 """
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from django.conf import settings
 import google.generativeai as genai
 import json
@@ -295,3 +295,77 @@ Réponds obligatoirement en format JSON avec ces clés exactes :
             }
 
         return Response(parsed)
+
+
+class IncidentFollowUpAssistantView(APIView):
+    """
+    Ask Gemini to summarize an external update and propose a factual next
+    question for the admin. Gemini never changes incident state or claims
+    resolution without an explicit confirmed update.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        incident_id = str(request.data.get('incidentId') or '').strip()
+        channel = str(request.data.get('channel') or 'OTHER').upper()
+        raw_update = str(request.data.get('rawUpdate') or '').strip()
+        if not incident_id or not raw_update:
+            return Response(
+                {'error': 'incidentId and rawUpdate are required'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from apps.incidents.models import Incident
+        try:
+            incident = Incident.objects.select_related('pop_node').get(id=incident_id)
+        except Incident.DoesNotExist:
+            return Response({'error': 'Incident not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        model = get_gemini_model()
+        result = None
+        if model:
+            prompt = f"""Tu es l'assistant du NOC NetGuard. Analyse uniquement les faits fournis.
+Incident: {incident.incident_number} - {incident.title}
+Statut actuel: {incident.stage}
+Canal source: {channel}
+Mise à jour reçue: {raw_update}
+
+Réponds en JSON avec:
+- summary: résumé factuel en français
+- questionToAdmin: question courte demandant confirmation ou mise à jour manquante
+- confidence: nombre de 0 à 1
+- likelyStage: NO_SIGNAL_DETECTED, POSSIBLE_ISSUE_DETECTED, DIAGNOSTIC_RECEIVED, INCIDENT_CONFIRMED, TECHNICIAN_ASSIGNED, INTERVENTION_IN_PROGRESS, RESOLVED ou UNKNOWN
+- needsAdminConfirmation: boolean
+- noUnsupportedClaim: boolean
+Ne déduis pas une panne résolue sans mention explicite du rétablissement.
+"""
+            try:
+                response = model.generate_content(
+                    prompt,
+                    generation_config={'response_mime_type': 'application/json'},
+                )
+                result = json.loads(response.text.strip())
+            except Exception as exc:
+                logger.error('Gemini incident follow-up failed: %s', exc)
+
+        if not result:
+            lower = raw_update.lower()
+            resolved = any(token in lower for token in ('résolu', 'retabli', 'rétabli', 'rétabli', 'remis'))
+            result = {
+                'summary': raw_update[:500],
+                'questionToAdmin': (
+                    'Confirmez-vous explicitement que le signal a été rétabli pour tous les abonnés concernés ?'
+                    if resolved else
+                    'Avez-vous reçu une confirmation sur le statut actuel de l’abonné ou du secteur depuis cette mise à jour ?'
+                ),
+                'confidence': 0.55,
+                'likelyStage': 'RESOLVED' if resolved else 'INTERVENTION_IN_PROGRESS',
+                'needsAdminConfirmation': True,
+                'noUnsupportedClaim': True,
+            }
+
+        return Response({
+            'incidentId': str(incident.id),
+            'incidentNumber': incident.incident_number,
+            'analysis': result,
+        })

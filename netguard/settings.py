@@ -199,6 +199,12 @@ CORS_ALLOW_CREDENTIALS = False
 # Gemini AI
 # ---------------------------------------------------------------------------
 GEMINI_API_KEY = config('GEMINI_API_KEY', default='')
+WEB_PUSH_VAPID_PUBLIC_KEY = config('WEB_PUSH_VAPID_PUBLIC_KEY', default='')
+WEB_PUSH_VAPID_PRIVATE_KEY = config('WEB_PUSH_VAPID_PRIVATE_KEY', default='')
+WEB_PUSH_VAPID_CLAIMS = config(
+    'WEB_PUSH_VAPID_CLAIMS',
+    default='mailto:admin@netguard.local',
+)
 FIREBASE_WEB_API_KEY = config('FIREBASE_WEB_API_KEY', default='')
 FIREBASE_PROJECT_ID = config('FIREBASE_PROJECT_ID', default='')
 
@@ -216,7 +222,9 @@ WHATSAPP_API_KEY = config('WHATSAPP_API_KEY', default='')
 NETGUARD = {
     # Number of customers reporting issues in the same POP node before
     # the backend escalates to a "collective incident"
-    'COLLECTIVE_INCIDENT_THRESHOLD': 3,
+    'COLLECTIVE_INCIDENT_THRESHOLD': 2,
+    'COLLECTIVE_INCIDENT_RADIUS_METERS': 2000,
+    'COLLECTIVE_CORRELATION_WINDOW_MINUTES': 15,
 
     # Heartbeat age in seconds: heartbeats older than this are ignored
     # for real-time incident correlation

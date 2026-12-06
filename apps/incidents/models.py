@@ -205,3 +205,56 @@ class CustomerReport(models.Model):
 
     def __str__(self):
         return f"Report [{self.id}] from {self.client_code} — {self.fault_type} at {self.reported_at:%H:%M}"
+
+
+class PushSubscription(models.Model):
+    """Browser Web Push subscription owned by an NOC user."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        'accounts.User',
+        on_delete=models.CASCADE,
+        related_name='push_subscriptions',
+    )
+    endpoint = models.TextField(unique=True)
+    p256dh = models.TextField()
+    auth = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Push subscription — {self.user.email}"
+
+
+class IncidentFollowUp(models.Model):
+    """Admin follow-up workflow generated from a report or external channel."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.CASCADE,
+        related_name='followups',
+    )
+    channel = models.CharField(
+        max_length=20,
+        choices=(
+            ('SMS', 'SMS'),
+            ('WHATSAPP', 'WhatsApp'),
+            ('PHONE', 'Appel'),
+            ('APP', 'Application'),
+            ('OTHER', 'Autre'),
+        ),
+        default='OTHER',
+    )
+    raw_update = models.TextField(blank=True)
+    question = models.TextField(blank=True)
+    answer = models.TextField(blank=True)
+    ai_summary = models.TextField(blank=True)
+    ai_confidence_score = models.FloatField(default=0.0)
+    created_by = models.ForeignKey(
+        'accounts.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='incident_followups',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
