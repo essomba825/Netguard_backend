@@ -3,6 +3,8 @@ from .views import (
     AutoDiagnoseProxyView, AnalyzeIncidentProxyView,
     DraftNotificationProxyView, ParseFieldReportProxyView,
     IncidentFollowUpAssistantView,
+    NocCopilotView,
+    NocCopilotExecuteView,
 )
 
 urlpatterns = [
@@ -11,4 +13,6 @@ urlpatterns = [
     path('draft-notification/', DraftNotificationProxyView.as_view(), name='ai-draft-notification'),
     path('parse-field-report/', ParseFieldReportProxyView.as_view(), name='ai-parse-field-report'),
     path('incident-followup/', IncidentFollowUpAssistantView.as_view(), name='ai-incident-followup'),
+    path('copilot/', NocCopilotView.as_view(), name='ai-noc-copilot'),
+    path('copilot/execute/', NocCopilotExecuteView.as_view(), name='ai-noc-copilot-execute'),
 ]

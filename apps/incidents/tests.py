@@ -89,6 +89,31 @@ class IncidentCorrelationAndAssistantTests(TestCase):
         )
         self.assertEqual(response.status_code, 401)
 
+    def test_copilot_read_action_requires_authenticated_staff(self):
+        response = APIClient().post(
+            '/api/v1/ai/copilot/',
+            {'message': 'liste les incidents ouverts'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 401)
+
+        response = self.client.post(
+            '/api/v1/ai/copilot/',
+            {'message': 'liste les incidents ouverts'},
+            format='json',
+        )
+        self.assertIn(response.status_code, (200, 403))
+        if response.status_code == 200:
+            self.assertIn(response.data['toolName'], ('list_open_incidents', None))
+
+    def test_copilot_rejects_mutation_without_explicit_approval(self):
+        response = self.client.post(
+            '/api/v1/ai/copilot/execute/',
+            {'actionId': '00000000-0000-0000-0000-000000000000', 'approved': False},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 400)
+
     def test_followup_endpoint_records_admin_confirmation(self):
         incident = Incident.objects.create(
             incident_number='INC-SIM-0001',

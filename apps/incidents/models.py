@@ -258,3 +258,37 @@ class IncidentFollowUp(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class AICopilotAction(models.Model):
+    """Audited, human-approved command proposed or executed by the NOC copilot."""
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(
+        'accounts.User',
+        on_delete=models.CASCADE,
+        related_name='ai_copilot_actions',
+    )
+    incident = models.ForeignKey(
+        Incident,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='ai_actions',
+    )
+    request_text = models.TextField()
+    tool_name = models.CharField(max_length=50)
+    tool_arguments = models.JSONField(default=dict)
+    status = models.CharField(
+        max_length=20,
+        choices=(
+            ('PROPOSED', 'Proposed'),
+            ('APPROVED', 'Approved'),
+            ('EXECUTED', 'Executed'),
+            ('REJECTED', 'Rejected'),
+            ('FAILED', 'Failed'),
+        ),
+        default='PROPOSED',
+    )
+    result = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)

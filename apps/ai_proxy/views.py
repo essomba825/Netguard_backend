@@ -5,8 +5,11 @@ Centralizes Gemini AI calls and handles fallback logic if API key is missing.
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework import status
 from django.conf import settings
+from django.utils import timezone
 import google.generativeai as genai
+from datetime import timedelta
 import json
 import logging
 import time
@@ -369,3 +372,259 @@ Ne déduis pas une panne résolue sans mention explicite du rétablissement.
             'incidentNumber': incident.incident_number,
             'analysis': result,
         })
+
+
+class NocCopilotView(APIView):
+    """
+    Conversational NOC copilot.
+
+    Gemini proposes one allowlisted tool call. Django executes it only through
+    the separate execute endpoint after an explicit human approval.
+    """
+    permission_classes = [IsAuthenticated]
+
+    ALLOWED_TOOLS = {
+        'list_open_incidents',
+        'get_incident',
+        'add_incident_note',
+        'update_incident_stage',
+        'list_long_outages',
+    }
+
+    def post(self, request):
+        if not getattr(request.user, 'is_staff', False):
+            return Response({'error': 'NOC staff account required'}, status=status.HTTP_403_FORBIDDEN)
+
+        message = str(request.data.get('message') or '').strip()
+        if not message:
+            return Response({'error': 'message is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        model = get_gemini_model()
+        proposed = None
+        if model:
+            from apps.incidents.models import Incident
+            context = list(
+                Incident.objects.exclude(stage__in=['RESOLVED', 'CLOSED'])
+                .values('id', 'incident_number', 'title', 'stage', 'severity', 'affected_customers_count')[:30]
+            )
+            prompt = f"""Tu es le copilote opérationnel du NOC NetGuard.
+Analyse la demande en français et propose une seule action autorisée.
+Ne confirme jamais une panne depuis une hypothèse.
+
+Incidents ouverts actuellement:
+{json.dumps(context, ensure_ascii=False, default=str)}
+
+Demande admin:
+{message}
+
+Outils autorisés:
+- list_open_incidents: aucun argument
+- get_incident: incidentId obligatoire
+- add_incident_note: incidentId, note
+- update_incident_stage: incidentId, stage (CONFIRMED|EN_ROUTE|ON_SITE|IN_PROGRESS|RESOLVED)
+- list_long_outages: aucun argument
+
+Réponds uniquement en JSON:
+{{"assistantText":"résumé court","toolName":"nom ou null","toolArguments":{{}},"requiresConfirmation":true,"reason":"pourquoi cette action","confidence":0.0}}
+Les outils avec une modification exigent requiresConfirmation=true.
+"""
+            try:
+                response = model.generate_content(
+                    prompt,
+                    generation_config={'response_mime_type': 'application/json'},
+                )
+                proposed = json.loads(response.text.strip())
+            except Exception as exc:
+                logger.error('Gemini copilot planning failed: %s', exc)
+
+        if not proposed:
+            lower = message.lower()
+            if 'ouver' in lower or 'liste' in lower or 'liste-moi' in lower:
+                tool_name = 'list_open_incidents'
+                arguments = {}
+                text = 'Je liste les incidents actuellement ouverts.'
+            elif 'accessible' in lower or '24' in lower or 'longue' in lower:
+                tool_name = 'list_long_outages'
+                arguments = {}
+                text = 'Je vérifie les abonnés accessibles depuis moins de 24 heures.'
+            else:
+                tool_name = None
+                arguments = {}
+                text = 'Je peux afficher les incidents ouverts, consulter un incident, ajouter une note, ou proposer un changement de statut.'
+            proposed = {
+                'assistantText': text,
+                'toolName': tool_name,
+                'toolArguments': arguments,
+                'requiresConfirmation': tool_name in ('add_incident_note', 'update_incident_stage'),
+                'reason': 'Routage déterministe de secours',
+                'confidence': 0.55,
+            }
+
+        tool_name = proposed.get('toolName')
+        if tool_name not in self.ALLOWED_TOOLS:
+            tool_name = None
+            proposed['toolArguments'] = {}
+        if tool_name in ('add_incident_note', 'update_incident_stage'):
+            proposed['requiresConfirmation'] = True
+
+        incident_id = proposed.get('toolArguments', {}).get('incidentId')
+        incident = None
+        if incident_id:
+            from apps.incidents.models import Incident
+            try:
+                incident = Incident.objects.get(id=incident_id)
+            except Incident.DoesNotExist:
+                return Response({
+                    'error': 'incidentId does not reference an incident',
+                    'assistantText': 'Cet incident est introuvable.',
+                    'toolName': None,
+                    'toolArguments': {},
+                    'requiresConfirmation': False,
+                })
+
+        action = None
+        if tool_name:
+            from apps.incidents.models import AICopilotAction
+            action = AICopilotAction.objects.create(
+                user=request.user,
+                incident=incident,
+                request_text=message,
+                tool_name=tool_name,
+                tool_arguments=proposed.get('toolArguments') or {},
+                status='PROPOSED',
+            )
+
+        return Response({
+            'assistantText': proposed.get('assistantText', ''),
+            'toolName': tool_name,
+            'toolArguments': proposed.get('toolArguments') or {},
+            'requiresConfirmation': bool(proposed.get('requiresConfirmation', False)),
+            'reason': proposed.get('reason', ''),
+            'confidence': proposed.get('confidence', 0),
+            'actionId': str(action.id) if action else None,
+        })
+
+
+class NocCopilotExecuteView(APIView):
+    """Execute an explicitly approved, allowlisted NOC copilot action."""
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        if not getattr(request.user, 'is_staff', False):
+            return Response({'error': 'NOC staff account required'}, status=status.HTTP_403_FORBIDDEN)
+
+        action_id = str(request.data.get('actionId') or '').strip()
+        approved = request.data.get('approved') is True
+        if not action_id or not approved:
+            return Response({'error': 'actionId and explicit approved=true are required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        from apps.incidents.models import AICopilotAction, Incident, IncidentStage, TimelineEvent
+        try:
+            action = AICopilotAction.objects.select_related('incident', 'user').get(id=action_id)
+        except AICopilotAction.DoesNotExist:
+            return Response({'error': 'Action not found'}, status=status.HTTP_404_NOT_FOUND)
+        if action.user_id != request.user.id:
+            return Response({'error': 'You cannot execute another user action'}, status=status.HTTP_403_FORBIDDEN)
+        if action.status != 'PROPOSED':
+            return Response({'error': f'Action already {action.status}'}, status=status.HTTP_409_CONFLICT)
+
+        action.status = 'APPROVED'
+        action.save(update_fields=['status', 'updated_at'])
+        args = action.tool_arguments or {}
+        result = {}
+
+        try:
+            if action.tool_name == 'list_open_incidents':
+                rows = list(
+                    Incident.objects.exclude(stage__in=['RESOLVED', 'CLOSED'])
+                    .values('id', 'incident_number', 'title', 'stage', 'severity', 'affected_customers_count')[:50]
+                )
+                result = {'incidents': rows}
+
+            elif action.tool_name == 'get_incident':
+                if not action.incident:
+                    raise ValueError('Incident is required')
+                incident = action.incident
+                result = {
+                    'id': str(incident.id),
+                    'incidentNumber': incident.incident_number,
+                    'title': incident.title,
+                    'description': incident.description,
+                    'stage': incident.stage,
+                    'severity': incident.severity,
+                    'affectedCustomers': incident.affected_customers_count,
+                    'region': incident.region_name,
+                }
+
+            elif action.tool_name == 'add_incident_note':
+                note = str(args.get('note') or '').strip()
+                if not action.incident or not note:
+                    raise ValueError('Incident and note are required')
+                incident = action.incident
+                notes = list(incident.internal_notes or [])
+                notes.append(f"[COPILOT] {request.user.full_name}: {note}")
+                incident.internal_notes = notes
+                incident.save(update_fields=['internal_notes', 'updated_at'])
+                TimelineEvent.objects.create(
+                    incident=incident,
+                    stage=incident.stage,
+                    title='Note du copilote approuvée',
+                    description=note,
+                    author=request.user.full_name,
+                )
+                result = {'incidentNumber': incident.incident_number, 'noteAdded': True}
+
+            elif action.tool_name == 'update_incident_stage':
+                if not action.incident:
+                    raise ValueError('Incident is required')
+                allowed = {
+                    'CONFIRMED': IncidentStage.CONFIRMED,
+                    'EN_ROUTE': IncidentStage.TECH_ASSIGNED,
+                    'ON_SITE': IncidentStage.TECH_ASSIGNED,
+                    'IN_PROGRESS': IncidentStage.IN_PROGRESS,
+                    'RESOLVED': IncidentStage.RESOLVED,
+                }
+                stage_key = str(args.get('stage') or '').upper()
+                if stage_key not in allowed:
+                    raise ValueError('Unsupported incident stage')
+                incident = action.incident
+                incident.stage = allowed[stage_key]
+                incident.save(update_fields=['stage', 'updated_at'])
+                if stage_key == 'CONFIRMED':
+                    incident.confirmed_at = timezone.now()
+                    incident.save(update_fields=['confirmed_at'])
+                if stage_key == 'RESOLVED':
+                    incident.resolved_at = timezone.now()
+                    incident.save(update_fields=['resolved_at'])
+                from apps.incidents.services import sync_affected_customers
+                sync_affected_customers(incident)
+                TimelineEvent.objects.create(
+                    incident=incident,
+                    stage=incident.stage,
+                    title=f'Statut changé via le copilote: {stage_key}',
+                    description='Action approuvée explicitement par un administrateur NOC.',
+                    author=request.user.full_name,
+                )
+                result = {'incidentNumber': incident.incident_number, 'stage': incident.stage}
+
+            elif action.tool_name == 'list_long_outages':
+                cutoff = timezone.now() - timedelta(hours=24)
+                from apps.customers.models import Customer
+                rows = list(
+                    Customer.objects.filter(is_online=False, last_seen_at__lte=cutoff)
+                    .values('id', 'account_number', 'full_name', 'phone_number', 'last_seen_at')[:50]
+                )
+                result = {'customers': rows}
+            else:
+                raise ValueError('Tool is not executable')
+
+            action.status = 'EXECUTED'
+            action.result = result
+            action.save(update_fields=['status', 'result', 'updated_at'])
+            return Response({'status': 'executed', 'result': result})
+        except Exception as exc:
+            action.status = 'FAILED'
+            action.result = {'error': str(exc)}
+            action.save(update_fields=['status', 'result', 'updated_at'])
+            logger.error('NOC copilot action failed: %s', exc)
+            return Response({'status': 'failed', 'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
