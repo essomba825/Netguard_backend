@@ -1,7 +1,9 @@
 import json
 import logging
+import base64
 
 from django.conf import settings
+from cryptography.hazmat.primitives import serialization
 from pywebpush import WebPushException, webpush
 
 from .models import PushSubscription
@@ -30,6 +32,16 @@ def send_admin_push(title, body, data=None):
         if not subscription.user.is_active or subscription.user.role not in ('ADMIN', 'OPERATOR'):
             continue
         try:
+            vapid_private_key = private_key
+            if private_key.startswith('BASE64_P256DER:'):
+                der = base64.b64decode(private_key.split(':', 1)[1])
+                from cryptography.hazmat.primitives.serialization import load_der_private_key
+                key = load_der_private_key(der, password=None)
+                vapid_private_key = key.private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.PKCS8,
+                    serialization.NoEncryption(),
+                )
             webpush(
                 subscription_info={
                     'endpoint': subscription.endpoint,
@@ -39,7 +51,7 @@ def send_admin_push(title, body, data=None):
                     },
                 },
                 data=payload,
-                vapid_private_key=private_key,
+                vapid_private_key=vapid_private_key,
                 vapid_claims=vapid_claims,
             )
             sent += 1
