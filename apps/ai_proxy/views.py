@@ -539,6 +539,17 @@ class NocCopilotExecuteView(APIView):
                     Incident.objects.exclude(stage__in=['RESOLVED', 'CLOSED'])
                     .values('id', 'incident_number', 'title', 'stage', 'severity', 'affected_customers_count')[:50]
                 )
+                rows = [
+                    {
+                        'id': str(row['id']),
+                        'incidentNumber': row['incident_number'],
+                        'title': row['title'],
+                        'stage': row['stage'],
+                        'severity': row['severity'],
+                        'affectedCustomers': row['affected_customers_count'],
+                    }
+                    for row in rows
+                ]
                 result = {'incidents': rows}
 
             elif action.tool_name == 'get_incident':

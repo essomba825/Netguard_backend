@@ -114,6 +114,29 @@ class IncidentCorrelationAndAssistantTests(TestCase):
         )
         self.assertEqual(response.status_code, 400)
 
+    def test_copilot_executes_read_action_with_serializable_ids(self):
+        from apps.incidents.models import AICopilotAction
+        incident = Incident.objects.create(
+            incident_number='INC-SIM-COPILOT',
+            title='Copilot read test',
+            stage=IncidentStage.POSSIBLE_ISSUE,
+        )
+        action = AICopilotAction.objects.create(
+            user=self.admin,
+            incident=incident,
+            request_text='liste les incidents',
+            tool_name='list_open_incidents',
+            tool_arguments={},
+            status='PROPOSED',
+        )
+        response = self.client.post(
+            '/api/v1/ai/copilot/execute/',
+            {'actionId': str(action.id), 'approved': True},
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIsInstance(response.data['result']['incidents'][0]['id'], str)
+
     def test_followup_endpoint_records_admin_confirmation(self):
         incident = Incident.objects.create(
             incident_number='INC-SIM-0001',
