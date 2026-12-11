@@ -1,11 +1,17 @@
 from django.test import TestCase
 from django.core.management import call_command
+from django.utils import timezone
 from rest_framework.test import APIClient
 from io import StringIO
+from unittest.mock import patch
 import uuid
 
 from apps.accounts.models import User, UserRole
-from .models import GatewayDevice, GatewaySentSMSLog
+from apps.customers.models import Customer, CustomerProfile, POPNode
+from apps.incidents.models import Incident
+from .models import (
+    Announcement, GatewayDevice, GatewaySentSMSLog, NotificationLog,
+)
 
 
 class GatewaySentSMSViewTests(TestCase):
@@ -280,5 +286,296 @@ class GatewaySentSMSLogListViewTests(TestCase):
         self.client.force_authenticate(user=technician)
 
         response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 403)
+
+
+class IncidentBroadcastAudienceTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email='broadcast-admin@test.local',
+            password='test-password',
+            full_name='Broadcast Admin',
+            role=UserRole.ADMIN,
+            is_staff=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        self.incident = Incident.objects.create(
+            incident_number='INC-BROADCAST-TEST',
+            title='Broadcast audience test',
+        )
+        self.enterprise = Customer.objects.create(
+            account_number='CLI-B2B',
+            full_name='Enterprise Customer',
+            phone_number='688000021',
+            email='enterprise@example.test',
+            address='Yaounde',
+            cpe_serial_number='CPE-B2B',
+            plan_type=Customer.PlanType.ENTERPRISE,
+            active_incident=self.incident,
+        )
+        self.residential = Customer.objects.create(
+            account_number='CLI-B2C',
+            full_name='Residential Customer',
+            phone_number='688000022',
+            email='residential@example.test',
+            address='Yaounde',
+            cpe_serial_number='CPE-B2C',
+            plan_type=Customer.PlanType.FIBER_500M,
+            active_incident=self.incident,
+        )
+
+    @patch('apps.communications.views.CommunicationGateway.dispatch', return_value='queued')
+    def test_b2b_sms_broadcast_targets_only_enterprise_customers(self, dispatch):
+        response = self.client.post(
+            '/api/v1/communications/send/',
+            {
+                'incident_id': str(self.incident.id),
+                'channel': 'SMS',
+                'audience': 'B2B',
+                'message': 'Test announcement',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data[0]['customer'], self.enterprise.id)
+        dispatch.assert_called_once_with('SMS', self.enterprise.phone_number, 'Test announcement')
+
+    def test_unsupported_ui_channel_name_is_rejected(self):
+        response = self.client.post(
+            '/api/v1/communications/send/',
+            {
+                'incident_id': str(self.incident.id),
+                'channel': 'WhatsApp',
+                'message': 'Test announcement',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_customer_account_cannot_send_broadcasts(self):
+        customer_user = User.objects.create_user(
+            email='broadcast-customer@test.local',
+            password='test-password',
+            full_name='Customer',
+            role=UserRole.CUSTOMER,
+        )
+        self.client.force_authenticate(user=customer_user)
+
+        response = self.client.post(
+            '/api/v1/communications/send/',
+            {
+                'incident_id': str(self.incident.id),
+                'channel': 'SMS',
+                'message': 'Test announcement',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_broadcast_with_no_matching_audience_does_not_create_fake_recipient(self):
+        self.enterprise.delete()
+        response = self.client.post(
+            '/api/v1/communications/send/',
+            {
+                'incident_id': str(self.incident.id),
+                'channel': 'SMS',
+                'audience': 'B2B',
+                'message': 'Test announcement',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(NotificationLog.objects.count(), 0)
+
+
+class AnnouncementApiTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_user(
+            email='announcement-admin@test.local',
+            password='test-password',
+            full_name='Announcement Admin',
+            role=UserRole.ADMIN,
+            is_staff=True,
+        )
+        self.pop_centre = POPNode.objects.create(
+            name='Central Optique Yaoundé Centre',
+            code='POP-YDE-CENTRE',
+        )
+        self.pop_mvan = POPNode.objects.create(
+            name='Sous-station Yaoundé Mvan',
+            code='POP-YDE-MVAN',
+        )
+
+        self.enterprise = Customer.objects.create(
+            account_number='CLI-ANN-B2B',
+            full_name='Enterprise Announced',
+            phone_number='688000031',
+            email='enterprise-ann@example.test',
+            address='Yaounde',
+            cpe_serial_number='CPE-ANN-B2B',
+            plan_type=Customer.PlanType.ENTERPRISE,
+            pop_node=self.pop_centre,
+        )
+        self.residential = Customer.objects.create(
+            account_number='CLI-ANN-B2C',
+            full_name='Residential Announced',
+            phone_number='688000032',
+            email='residential-ann@example.test',
+            address='Yaounde',
+            cpe_serial_number='CPE-ANN-B2C',
+            plan_type=Customer.PlanType.FIBER_500M,
+            pop_node=self.pop_mvan,
+        )
+
+    def _profile(self, customer, suffix):
+        user = User.objects.create_user(
+            email=f'announcement-{suffix}@test.local',
+            password='test-password',
+            full_name=customer.full_name,
+            role=UserRole.CUSTOMER,
+        )
+        CustomerProfile.objects.create(
+            user=user,
+            customer=customer,
+            client_code=f'ANN-{suffix.upper()}',
+            city='Yaounde',
+            neighborhood='Centre',
+        )
+
+    def _announcement(self, title, audience, **kwargs):
+        kwargs.setdefault('status', Announcement.Status.PUBLISHED)
+        return Announcement.objects.create(
+            title=title,
+            body=f'Contenu de {title}',
+            audience=audience,
+            **kwargs,
+        )
+
+    def test_admin_can_publish_an_announcement_with_audience_and_pop(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.post(
+            '/api/v1/communications/announcements/',
+            {
+                'title': 'Maintenance fibre',
+                'body': 'Une maintenance est planifiée demain de 22h à 23h.',
+                'audience': 'POP',
+                'target_pop': str(self.pop_centre.id),
+                'severity': 'MAINTENANCE',
+                'status': 'published',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['audience'], 'POP')
+        self.assertEqual(response.data['target_pop_code'], 'POP-YDE-CENTRE')
+        self.assertEqual(Announcement.objects.get().created_by, self.admin)
+
+    def test_pop_announcement_requires_a_target_pop(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.post(
+            '/api/v1/communications/announcements/',
+            {
+                'title': 'Annonce POP incomplète',
+                'body': 'Contenu',
+                'audience': 'POP',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('target_pop', response.data)
+
+    def test_customer_app_only_receives_matching_announcements(self):
+        self._profile(self.enterprise, 'ent')
+        self._profile(self.residential, 'res')
+        self._announcement('Tous', Announcement.Audience.ALL)
+        self._announcement('Entreprises', Announcement.Audience.B2B)
+        self._announcement('Résidentiels', Announcement.Audience.B2C)
+        self._announcement(
+            'POP Centre', Announcement.Audience.POP, target_pop=self.pop_centre
+        )
+        self._announcement(
+            'POP Mvan', Announcement.Audience.POP, target_pop=self.pop_mvan
+        )
+        self._announcement(
+            'Brouillon', Announcement.Audience.ALL, status=Announcement.Status.DRAFT
+        )
+
+        enterprise_response = self.client.get('/api/v1/clients/ANN-ENT/announcements/')
+        residential_response = self.client.get('/api/v1/clients/ANN-RES/announcements/')
+
+        self.assertEqual(enterprise_response.status_code, 200)
+        self.assertEqual(residential_response.status_code, 200)
+        enterprise_titles = {item['title'] for item in enterprise_response.data['results']}
+        residential_titles = {item['title'] for item in residential_response.data['results']}
+
+        self.assertEqual(enterprise_titles, {'Tous', 'Entreprises', 'POP Centre'})
+        self.assertEqual(residential_titles, {'Tous', 'Résidentiels', 'POP Mvan'})
+
+    def test_promotion_and_reminder_are_delivered_to_customer_app(self):
+        self._announcement(
+            'Promo Fibre',
+            Announcement.Audience.ALL,
+            severity=Announcement.Severity.PROMOTION,
+        )
+        self._announcement(
+            'Rappel paiement',
+            Announcement.Audience.ALL,
+            severity=Announcement.Severity.REMINDER,
+        )
+
+        response = self.client.get('/api/v1/clients/UNKNOWN/announcements/')
+
+        self.assertEqual(response.status_code, 200)
+        by_severity = {
+            item['severity']: item for item in response.data['results']
+        }
+        self.assertEqual(by_severity['PROMOTION']['title'], 'Promo Fibre')
+        self.assertEqual(by_severity['PROMOTION']['severity_label'], 'Promotion')
+        self.assertEqual(by_severity['REMINDER']['title'], 'Rappel paiement')
+        self.assertEqual(by_severity['REMINDER']['severity_label'], 'Rappel')
+
+    def test_expired_announcement_is_not_delivered(self):
+        self._announcement(
+            'Expirée',
+            Announcement.Audience.ALL,
+            expires_at=timezone.now() - timezone.timedelta(minutes=1),
+        )
+
+        response = self.client.get('/api/v1/clients/UNKNOWN/announcements/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['results'], [])
+
+    def test_unlinked_client_only_receives_general_announcements(self):
+        self._announcement('Tous', Announcement.Audience.ALL)
+        self._announcement('Entreprises', Announcement.Audience.B2B)
+
+        response = self.client.get('/api/v1/clients/UNKNOWN/announcements/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item['title'] for item in response.data['results']], ['Tous'])
+
+    def test_customer_cannot_manage_announcements(self):
+        customer_user = User.objects.create_user(
+            email='announcement-customer@test.local',
+            password='test-password',
+            full_name='Customer',
+            role=UserRole.CUSTOMER,
+        )
+        self.client.force_authenticate(user=customer_user)
+
+        response = self.client.get('/api/v1/communications/announcements/')
 
         self.assertEqual(response.status_code, 403)

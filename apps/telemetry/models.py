@@ -23,6 +23,7 @@ class TelemetryLog(models.Model):
     fault_type = models.CharField(max_length=50, blank=True)
     connection_type = models.CharField(max_length=100, blank=True)
     latency_ms = models.IntegerField(default=0)
+    probe_failure_pct = models.FloatField(null=True, blank=True)
     signal_strength_pct = models.IntegerField(default=0)
     ip_address = models.CharField(max_length=50, blank=True)
 

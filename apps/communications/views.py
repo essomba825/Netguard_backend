@@ -2,23 +2,27 @@ from rest_framework import viewsets, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, IsAdminUser, AllowAny
+from django.db.models import Q
 from django.utils import timezone
+from django_filters.rest_framework import DjangoFilterBackend
 import hashlib
 import time
 
+from apps.accounts.models import UserRole
 from apps.incidents.models import Incident, CustomerReport
 from apps.incidents.correlation import correlate_report
-from apps.customers.models import Customer
+from apps.customers.models import Customer, CustomerProfile
 from .models import (
     NotificationLog, GatewayDevice, InboundSMSLog, GatewaySentSMSLog,
-    DeliveryStatus,
+    DeliveryStatus, Announcement,
 )
 from .serializers import (
     NotificationLogSerializer, SendBroadcastSerializer,
     GatewayDeviceSerializer, GatewayRegisterSerializer,
     InboundSMSSerializer, GatewaySentSMSSerializer, GatewaySentSMSLogSerializer,
     OutboundSMSPendingSerializer,
-    OutboundStatusUpdateSerializer
+    OutboundStatusUpdateSerializer,
+    AnnouncementSerializer, ClientAnnouncementSerializer,
 )
 from .adapters import CommunicationGateway
 
@@ -64,7 +68,7 @@ class SendBroadcastView(APIView):
     Dispatches a direct communication broadcast (SMS/WhatsApp/Push/Email) to one
     or all subscribers affected by a particular incident.
     """
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAdminUser]
 
     def post(self, request):
         serializer = SendBroadcastSerializer(data=request.data)
@@ -75,6 +79,7 @@ class SendBroadcastView(APIView):
         incident_id = data['incident_id']
         channel = data['channel']
         message_body = data['message']
+        audience = data['audience']
 
         try:
             incident = Incident.objects.get(id=incident_id)
@@ -96,13 +101,23 @@ class SendBroadcastView(APIView):
                 return Response({'error': 'Customer not found.'}, status=status.HTTP_404_NOT_FOUND)
         else:
             affected_customers = Customer.objects.filter(active_incident=incident)
+            if audience == 'B2B':
+                affected_customers = affected_customers.filter(
+                    plan_type=Customer.PlanType.ENTERPRISE
+                )
+            elif audience == 'B2C':
+                affected_customers = affected_customers.exclude(
+                    plan_type=Customer.PlanType.ENTERPRISE
+                )
             for cust in affected_customers:
                 contact = cust.phone_number if channel in ['SMS', 'WHATSAPP'] else cust.email
                 recipients.append((cust, contact))
 
             if not recipients:
-                contact = data.get('recipient_contact') or "+237 6 99 00 00 00 (Abonnés affectés)"
-                recipients.append((None, contact))
+                return Response(
+                    {'error': 'No affected customers match the selected audience.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
         # 2. Dispatch communications via selected channel adapter
         logs = []
@@ -124,6 +139,82 @@ class SendBroadcastView(APIView):
             NotificationLogSerializer(logs, many=True).data,
             status=status.HTTP_201_CREATED
         )
+
+
+class IsAdminOrOperator(IsAuthenticated):
+    def has_permission(self, request, view):
+        return super().has_permission(request, view) and (
+            request.user.role in [UserRole.ADMIN, UserRole.OPERATOR]
+        )
+
+
+class AnnouncementViewSet(viewsets.ModelViewSet):
+    """
+    GET/POST /api/v1/communications/announcements/
+    GET/PATCH/DELETE /api/v1/communications/announcements/{id}/
+
+    Announcements published from the NOC toward the NetGuard customer app.
+    """
+    queryset = Announcement.objects.select_related('target_pop', 'created_by').all()
+    serializer_class = AnnouncementSerializer
+    permission_classes = [IsAdminOrOperator]
+    filter_backends = [DjangoFilterBackend]
+    filterset_fields = ['status', 'audience', 'severity', 'target_pop']
+    search_fields = ['title', 'body']
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+
+class ClientAnnouncementsView(APIView):
+    """
+    GET /api/v1/clients/{code}/announcements/
+
+    Public endpoint used by the NetGuard Android app to retrieve active
+    announcements matching the subscriber's segment and POP.
+    """
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, code):
+        now = timezone.now()
+        active = Announcement.objects.select_related('target_pop').filter(
+            status=Announcement.Status.PUBLISHED,
+            publish_at__lte=now,
+        ).filter(
+            Q(expires_at__isnull=True) | Q(expires_at__gt=now)
+        )
+
+        profile = CustomerProfile.objects.select_related('customer').filter(
+            client_code=code.upper()
+        ).first()
+        customer = profile.customer if profile else None
+        if not customer and profile and profile.user:
+            customer = getattr(profile.user, 'customer_account', None)
+
+        if customer:
+            audience_filter = Q(audience=Announcement.Audience.ALL)
+            if customer.plan_type == Customer.PlanType.ENTERPRISE:
+                audience_filter |= Q(audience=Announcement.Audience.B2B)
+            else:
+                audience_filter |= Q(audience=Announcement.Audience.B2C)
+            if customer.pop_node_id:
+                audience_filter |= Q(
+                    audience=Announcement.Audience.POP,
+                    target_pop_id=customer.pop_node_id,
+                )
+            active = active.filter(audience_filter)
+        else:
+            # Unlinked devices still receive general announcements only.
+            active = active.filter(audience=Announcement.Audience.ALL)
+
+        announcements = list(active.order_by('-publish_at')[:30])
+        return Response({
+            'client_code': code,
+            'count': len(announcements),
+            'server_time': now.isoformat(),
+            'results': ClientAnnouncementSerializer(announcements, many=True).data,
+        })
 
 
 # ============================================================================

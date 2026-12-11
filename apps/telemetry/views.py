@@ -53,7 +53,6 @@ class TelemetryHeartbeatView(APIView):
         # 2. Update current customer live metrics
         customer.is_online = data['is_online']
         customer.last_ping_ms = float(data['latency_ms'])
-        customer.packet_loss_percentage = 100.0 if not data['is_online'] else (10.0 if data['latency_ms'] > 200 else 0.0)
         customer.last_seen_at = timezone.now()
 
         # Update visual status state machine
@@ -90,6 +89,7 @@ class TelemetryHeartbeatView(APIView):
             fault_type=data.get('fault_type', ''),
             connection_type=data.get('connection_type', ''),
             latency_ms=data['latency_ms'],
+            probe_failure_pct=data.get('probe_failure_pct'),
             signal_strength_pct=data['signal_strength_pct'],
             ip_address=data.get('ip_address', ''),
             timestamp=timezone.now()

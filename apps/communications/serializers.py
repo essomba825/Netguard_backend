@@ -2,7 +2,7 @@ from rest_framework import serializers
 import re
 from .models import (
     NotificationLog, CommunicationChannel, GatewayDevice, InboundSMSLog,
-    GatewaySentSMSLog, DeliveryStatus,
+    GatewaySentSMSLog, DeliveryStatus, Announcement,
 )
 
 
@@ -23,6 +23,11 @@ class SendBroadcastSerializer(serializers.Serializer):
     incident_id = serializers.UUIDField()
     channel = serializers.ChoiceField(choices=CommunicationChannel.choices)
     message = serializers.CharField()
+    audience = serializers.ChoiceField(
+        choices=(('ALL', 'All affected customers'), ('B2B', 'Enterprise customers'), ('B2C', 'Residential customers')),
+        required=False,
+        default='ALL',
+    )
     recipient_contact = serializers.CharField(required=False, default='')
     customer_id = serializers.UUIDField(required=False, allow_null=True)
 
@@ -111,3 +116,54 @@ class OutboundStatusUpdateSerializer(serializers.Serializer):
     status = serializers.ChoiceField(choices=[('sent', 'Sent'), ('delivered', 'Delivered'), ('failed', 'Failed')])
     error_message = serializers.CharField(required=False, allow_blank=True, default='')
     gateway_message_id = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class AnnouncementSerializer(serializers.ModelSerializer):
+    audience_label = serializers.CharField(source='get_audience_display', read_only=True)
+    severity_label = serializers.CharField(source='get_severity_display', read_only=True)
+    status_label = serializers.CharField(source='get_status_display', read_only=True)
+    target_pop_code = serializers.CharField(source='target_pop.code', read_only=True, default='')
+    target_pop_name = serializers.CharField(source='target_pop.name', read_only=True, default='')
+    created_by_name = serializers.CharField(source='created_by.full_name', read_only=True, default='')
+    is_active = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = Announcement
+        fields = [
+            'id', 'title', 'body', 'severity', 'severity_label',
+            'audience', 'audience_label', 'target_pop', 'target_pop_code',
+            'target_pop_name', 'status', 'status_label', 'publish_at',
+            'expires_at', 'created_by', 'created_by_name', 'is_active',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'created_by', 'created_at', 'updated_at']
+
+    def validate(self, attrs):
+        audience = attrs.get('audience', getattr(self.instance, 'audience', Announcement.Audience.ALL))
+        target_pop = attrs.get('target_pop', getattr(self.instance, 'target_pop', None))
+
+        if audience == Announcement.Audience.POP and not target_pop:
+            raise serializers.ValidationError(
+                {'target_pop': 'Sélectionnez le POP destinataire de cette annonce.'}
+            )
+        if audience != Announcement.Audience.POP:
+            attrs['target_pop'] = None
+
+        expires_at = attrs.get('expires_at', getattr(self.instance, 'expires_at', None))
+        publish_at = attrs.get('publish_at', getattr(self.instance, 'publish_at', None))
+        if expires_at and publish_at and expires_at <= publish_at:
+            raise serializers.ValidationError(
+                {'expires_at': 'La date d’expiration doit être postérieure à la publication.'}
+            )
+        return attrs
+
+
+class ClientAnnouncementSerializer(serializers.ModelSerializer):
+    severity_label = serializers.CharField(source='get_severity_display', read_only=True)
+
+    class Meta:
+        model = Announcement
+        fields = [
+            'id', 'title', 'body', 'severity', 'severity_label',
+            'publish_at', 'expires_at',
+        ]

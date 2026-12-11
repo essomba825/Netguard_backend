@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -89,7 +89,9 @@ class IncidentCorrelationAndAssistantTests(TestCase):
         )
         self.assertEqual(response.status_code, 401)
 
-    def test_copilot_read_action_requires_authenticated_staff(self):
+    @override_settings(GEMINI_API_KEY='test-key')
+    @patch('apps.ai_proxy.views.get_gemini_model')
+    def test_copilot_requires_authenticated_staff_and_uses_gemini(self, get_model):
         response = APIClient().post(
             '/api/v1/ai/copilot/',
             {'message': 'liste les incidents ouverts'},
@@ -97,14 +99,63 @@ class IncidentCorrelationAndAssistantTests(TestCase):
         )
         self.assertEqual(response.status_code, 401)
 
+        get_model.return_value.generate_content.return_value = type(
+            'GeminiResponse',
+            (),
+            {'text': '{"assistantText":"Voici les incidents ouverts.","toolName":null,"toolArguments":{},"requiresConfirmation":false,"reason":"","confidence":0.9}'},
+        )()
+        response = self.client.post(
+            '/api/v1/ai/copilot/',
+            {
+                'message': 'et le précédent incident ?',
+                'history': [{'role': 'user', 'content': 'liste les incidents ouverts'}],
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['provider'], 'gemini')
+        self.assertEqual(response.data['assistantText'], 'Voici les incidents ouverts.')
+        get_model.return_value.generate_content.assert_called_once()
+        prompt = get_model.return_value.generate_content.call_args[0][0]
+        self.assertIn('liste les incidents ouverts', prompt)
+
+    @override_settings(GEMINI_API_KEY='')
+    def test_copilot_reports_unconfigured_gemini_instead_of_fake_response(self):
         response = self.client.post(
             '/api/v1/ai/copilot/',
             {'message': 'liste les incidents ouverts'},
             format='json',
         )
-        self.assertIn(response.status_code, (200, 403))
-        if response.status_code == 200:
-            self.assertIn(response.data['toolName'], ('list_open_incidents', None))
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data['provider'], 'unavailable')
+
+    @override_settings(GEMINI_API_KEY='')
+    def test_notification_draft_reports_unconfigured_gemini(self):
+        response = self.client.post(
+            '/api/v1/ai/draft-notification/',
+            {'incidentNumber': 'INC-TEST', 'channel': 'SMS'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data['provider'], 'unavailable')
+
+    def test_notification_draft_requires_staff_account(self):
+        customer = User.objects.create_user(
+            email='draft-customer@netguard.local',
+            password='test-password',
+            full_name='Customer',
+        )
+        response = APIClient()
+        response.force_authenticate(customer)
+
+        result = response.post(
+            '/api/v1/ai/draft-notification/',
+            {'incidentNumber': 'INC-TEST', 'channel': 'SMS'},
+            format='json',
+        )
+
+        self.assertEqual(result.status_code, 403)
 
     def test_copilot_rejects_mutation_without_explicit_approval(self):
         response = self.client.post(

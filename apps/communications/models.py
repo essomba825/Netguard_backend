@@ -2,6 +2,7 @@
 NetGuard — Communications App Models
 Covers customer notifications, gateway devices, inbound SMS logs, and message history logs.
 """
+from django.conf import settings
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
@@ -167,3 +168,76 @@ class NotificationLog(models.Model):
 
     def __str__(self):
         return f"{self.channel} to {self.recipient_contact} ({self.status})"
+
+
+class Announcement(models.Model):
+    """
+    Message published from the NOC to the NetGuard customer app.
+    Targeted at all subscribers, a commercial segment, or the customers of one POP.
+    """
+    class Audience(models.TextChoices):
+        ALL = 'ALL', _('Tous les abonnés')
+        B2B = 'B2B', _('Entreprises B2B')
+        B2C = 'B2C', _('Résidentiels B2C')
+        POP = 'POP', _('Abonnés d’un POP')
+
+    class Severity(models.TextChoices):
+        INFO = 'INFO', _('Information')
+        PROMOTION = 'PROMOTION', _('Promotion')
+        REMINDER = 'REMINDER', _('Rappel')
+        MAINTENANCE = 'MAINTENANCE', _('Maintenance planifiée')
+        WARNING = 'WARNING', _('Avertissement')
+        CRITICAL = 'CRITICAL', _('Critique')
+
+    class Status(models.TextChoices):
+        DRAFT = 'draft', _('Brouillon')
+        PUBLISHED = 'published', _('Publiée')
+        ARCHIVED = 'archived', _('Archivée')
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    title = models.CharField(max_length=200)
+    body = models.TextField()
+    severity = models.CharField(
+        max_length=15, choices=Severity.choices, default=Severity.INFO
+    )
+    audience = models.CharField(
+        max_length=10, choices=Audience.choices, default=Audience.ALL
+    )
+    target_pop = models.ForeignKey(
+        'customers.POPNode',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='announcements',
+    )
+    status = models.CharField(
+        max_length=12, choices=Status.choices, default=Status.PUBLISHED
+    )
+    publish_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='announcements',
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-publish_at', '-created_at']
+        verbose_name = _('Announcement')
+        verbose_name_plural = _('Announcements')
+
+    def __str__(self):
+        return f"{self.title} [{self.get_audience_display()}] ({self.status})"
+
+    @property
+    def is_active(self):
+        now = timezone.now()
+        return (
+            self.status == self.Status.PUBLISHED
+            and self.publish_at <= now
+            and (self.expires_at is None or self.expires_at > now)
+        )

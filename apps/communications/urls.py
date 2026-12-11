@@ -1,13 +1,14 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
-    NotificationHistoryViewSet, SendBroadcastView,
+    NotificationHistoryViewSet, SendBroadcastView, AnnouncementViewSet,
     GatewayRegisterView, GatewayInboundView, GatewaySentSMSView, GatewaySentSMSLogListView,
     GatewayPendingOutboundView, GatewayOutboundStatusView
 )
 
 router = DefaultRouter()
 router.register('history', NotificationHistoryViewSet, basename='notification-history')
+router.register('announcements', AnnouncementViewSet, basename='announcement')
 
 urlpatterns = [
     path('send/', SendBroadcastView.as_view(), name='send-broadcast'),

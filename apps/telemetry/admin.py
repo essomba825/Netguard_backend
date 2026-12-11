@@ -10,6 +10,7 @@ class TelemetryLogAdmin(admin.ModelAdmin):
         'fault_type',
         'connection_type',
         'latency_ms',
+        'probe_failure_pct',
         'signal_strength_pct',
         'timestamp'
     )

@@ -21,10 +21,10 @@ SECRET_KEY = config('SECRET_KEY', default='')
 if not SECRET_KEY:
     raise ImproperlyConfigured('Set SECRET_KEY in the environment before starting Django.')
 DEBUG = config('DEBUG', default=False, cast=bool)
-ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='localhost,127.0.0.1,0.0.0.0,testserver', cast=Csv())
+ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='costeaud.alwaysdata.net,localhost,127.0.0.1,0.0.0.0,testserver', cast=Csv())
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SECURE_SSL_REDIRECT = config('SECURE_SSL_REDIRECT', default=not DEBUG, cast=bool)
-CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default='', cast=Csv())
+CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default='https://costeaud.alwaysdata.net', cast=Csv())
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 
@@ -177,12 +177,12 @@ REST_FRAMEWORK = {
 # ---------------------------------------------------------------------------
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(
-        minutes=config('ACCESS_TOKEN_LIFETIME_MINUTES', default=60, cast=int)
+        minutes=config('ACCESS_TOKEN_LIFETIME_MINUTES', default=10080, cast=int)
     ),
     'REFRESH_TOKEN_LIFETIME': timedelta(
-        days=config('REFRESH_TOKEN_LIFETIME_DAYS', default=7, cast=int)
+        days=config('REFRESH_TOKEN_LIFETIME_DAYS', default=90, cast=int)
     ),
-    'ROTATE_REFRESH_TOKENS': True,
+    'ROTATE_REFRESH_TOKENS': False,
     'BLACKLIST_AFTER_ROTATION': False,
     'AUTH_HEADER_TYPES': ('Bearer',),
     'USER_ID_FIELD': 'id',
