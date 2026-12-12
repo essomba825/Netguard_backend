@@ -7,8 +7,11 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from django.conf import settings
 from django.db import transaction
 import requests
+import logging
 
 from .models import User, UserRole
+
+logger = logging.getLogger(__name__)
 from .serializers import (
     RegisterCustomerSerializer, LoginSerializer,
     UserSerializer, TokenResponseSerializer
@@ -104,6 +107,13 @@ class RegisterCustomerView(APIView):
             device_model=data.get('device_model', 'Android App'),
             monitored_wifi_ssids=','.join(data.get('monitored_wifi_ssids', []))
         )
+
+        # First subscription invoice. Missing plan pricing must never block signup.
+        try:
+            from apps.payments.services import create_initial_invoice
+            create_initial_invoice(customer)
+        except Exception:
+            logger.exception('Unable to create initial invoice for %s', client_code)
 
         refresh = RefreshToken.for_user(user)
         return Response({

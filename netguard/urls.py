@@ -8,6 +8,7 @@ from django.urls import path, include
 from apps.accounts.views import RegisterCustomerView
 from apps.customers.views import ClientStatusView
 from apps.communications.views import ClientAnnouncementsView
+from apps.payments.views import ClientBillingView, ClientPaymentCreateView
 from apps.telemetry.views import TelemetryHeartbeatView
 
 admin.site.site_header = "NetGuard — Administration"
@@ -21,6 +22,8 @@ urlpatterns = [
     path('api/v1/clients/register/', RegisterCustomerView.as_view(), name='android-register'),
     path('api/v1/clients/<str:code>/status/', ClientStatusView.as_view(), name='android-status'),
     path('api/v1/clients/<str:code>/announcements/', ClientAnnouncementsView.as_view(), name='android-announcements'),
+    path('api/v1/clients/<str:code>/billing/', ClientBillingView.as_view(), name='android-billing'),
+    path('api/v1/clients/<str:code>/payments/', ClientPaymentCreateView.as_view(), name='android-payment-create'),
     path('api/v1/telemetry/heartbeat/', TelemetryHeartbeatView.as_view(), name='android-heartbeat'),
 
     # --- Standard REST API ---
@@ -32,6 +35,7 @@ urlpatterns = [
         path('technicians/', include('apps.technicians.urls')),
         path('telemetry/', include('apps.telemetry.urls')),
         path('communications/', include('apps.communications.urls')),
+        path('billing/', include('apps.payments.urls')),
         path('monitoring/', include('apps.core.monitoring_urls')),
         path('ai/', include('apps.ai_proxy.urls')),
     ])),

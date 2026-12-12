@@ -27,6 +27,9 @@ SECURE_SSL_REDIRECT = config('SECURE_SSL_REDIRECT', default=not DEBUG, cast=bool
 CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default='https://costeaud.alwaysdata.net', cast=Csv())
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
+SECURE_HSTS_SECONDS = config('SECURE_HSTS_SECONDS', default=0 if DEBUG else 31536000, cast=int)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = config('SECURE_HSTS_INCLUDE_SUBDOMAINS', default=not DEBUG, cast=bool)
+SECURE_HSTS_PRELOAD = config('SECURE_HSTS_PRELOAD', default=not DEBUG, cast=bool)
 
 # ---------------------------------------------------------------------------
 # Application definition
@@ -53,6 +56,7 @@ INSTALLED_APPS = [
     'apps.technicians',
     'apps.telemetry',
     'apps.communications',
+    'apps.payments',
     'apps.ai_proxy',
 ]
 
@@ -213,6 +217,10 @@ FIREBASE_PROJECT_ID = config('FIREBASE_PROJECT_ID', default='')
 # ---------------------------------------------------------------------------
 SMS_PROVIDER_URL = config('SMS_PROVIDER_URL', default='')
 SMS_PROVIDER_API_KEY = config('SMS_PROVIDER_API_KEY', default='')
+
+# Mobile Money merchant identifiers used to build the customer USSD prompt.
+NETGUARD_MTN_MERCHANT_CODE = config('NETGUARD_MTN_MERCHANT_CODE', default='')
+NETGUARD_ORANGE_MERCHANT_CODE = config('NETGUARD_ORANGE_MERCHANT_CODE', default='')
 WHATSAPP_API_URL = config('WHATSAPP_API_URL', default='')
 WHATSAPP_API_KEY = config('WHATSAPP_API_KEY', default='')
 
